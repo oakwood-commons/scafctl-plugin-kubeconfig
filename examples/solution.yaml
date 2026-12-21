@@ -1,0 +1,136 @@
+# Minimal runnable example exercising the kubeconfig provider plugin.
+#
+# The kubeconfig provider declares CapabilityKubeconfig, which backs
+# `scafctl kube` cluster commands and direct `scafctl run provider kubeconfig`
+# invocations. Declaring `kubeconfig` in `bundle.plugins` ensures the plugin
+# is bundled and installed before workflow execution.
+#
+# Local plugin setup (optional before publishing):
+#   scafctl run action build
+#   scafctl build plugin --force --name kubeconfig --kind provider --version 99.0.0 --platform "$(go env GOOS)/$(go env GOARCH)=dist/scafctl-plugin-kubeconfig$(go env GOEXE)"
+#
+# Validate / Dry-run / Run:
+#   scafctl validate -f examples/solution.yaml
+#   scafctl run solution -f examples/solution.yaml --dry-run
+#   scafctl run solution -f examples/solution.yaml
+apiVersion: scafctl.io/v1
+kind: Solution
+
+metadata:
+  name: kubeconfig-example
+  version: 1.0.0
+  displayName: Kubeconfig Provider Example
+  description: Minimal example solution demonstrating write, read, and remove operations with the kubeconfig provider plugin.
+  category: examples
+  tags:
+    - example
+    - kubeconfig
+    - kubernetes
+
+bundle:
+  plugins:
+    - name: kubeconfig
+      kind: provider
+      version: ">=0.1.0"
+    - name: exec
+      kind: provider
+      version: ">=0.7.1"
+
+spec:
+  resolvers:
+    kubeconfigPath:
+      type: string
+      description: Temporary kubeconfig file path under .scafctl/
+      resolve:
+        with:
+          - provider: static
+            inputs:
+              value: .scafctl/example-kubeconfig
+
+    clusterServer:
+      type: string
+      description: Example Kubernetes API server URL
+      resolve:
+        with:
+          - provider: static
+            inputs:
+              value: https://api.example.com:6443
+
+  workflow:
+    actions:
+      write-context:
+        description: Write an exec-credential context entry via the kubeconfig provider
+        provider: exec
+        inputs:
+          command: scafctl
+          args:
+            expr: >-
+              [
+                "run", "provider", "kubeconfig",
+                "operation=kubeconfig_write",
+                "server=" + _.clusterServer,
+                "cluster_name=example-cluster",
+                "exec_command=scafctl",
+                "kubeconfig_path=" + _.kubeconfigPath,
+                "-e", "_.data.success ? _.data : debug.throw(_.data.error)",
+                "-o", "json"
+              ]
+
+      read-current-server:
+        description: Read back the current cluster server URL from the kubeconfig file
+        dependsOn:
+          - write-context
+        provider: exec
+        inputs:
+          command: scafctl
+          args:
+            expr: >-
+              [
+                "run", "provider", "kubeconfig",
+                "operation=current_server",
+                "kubeconfig_path=" + _.kubeconfigPath,
+                "-e", "_.data.success ? _.data : debug.throw(_.data.error)",
+                "-o", "json"
+              ]
+
+      remove-context:
+        description: Remove the example context entry via the kubeconfig provider
+        dependsOn:
+          - read-current-server
+        provider: exec
+        inputs:
+          command: scafctl
+          args:
+            expr: >-
+              [
+                "run", "provider", "kubeconfig",
+                "operation=kubeconfig_remove",
+                "cluster_name=example-cluster",
+                "kubeconfig_path=" + _.kubeconfigPath,
+                "-e", "_.data.success && _.data.removed ? _.data : debug.throw('expected context removal to succeed')",
+                "-o", "json"
+              ]
+
+      report:
+        description: Report the verified cluster server URL read from the kubeconfig provider
+        dependsOn:
+          - remove-context
+        provider: message
+        inputs:
+          type: success
+          message:
+            expr: >-
+              json.unmarshal(__actions["read-current-server"].results.stdout).server == _.clusterServer
+                ? "Verified kubeconfig provider lifecycle for " + _.clusterServer
+                : debug.throw("unexpected server output: " + __actions["read-current-server"].results.stdout)
+
+    finally:
+      cleanup-file:
+        description: Delete the temporary example kubeconfig file
+        when:
+          expr: '__actions["write-context"].status != "skipped" && filepath.exists(_.kubeconfigPath)'
+        provider: file
+        inputs:
+          operation: delete
+          path:
+            rslvr: kubeconfigPath

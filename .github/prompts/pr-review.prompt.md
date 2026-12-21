@@ -12,7 +12,7 @@ Follow these phases **in order** -- do not skip ahead:
 3. **Coverage check**: Assess patch coverage against the **70% target** (see `codecov.yml`):
    - Resolve the repo slug: `gh repo view --json owner,name --jq '.owner.login + "/" + .name'`
    - Look for a Codecov report on the PR: `gh pr view <PR_NUMBER> --json comments --jq '.comments[] | select(.body | contains("Codecov")) | .body'`
-   - If Codecov has not reported yet (common on a fresh repo), fall back to local coverage: run `task test` and inspect the per-package/per-file coverage it records
+   - If Codecov has not reported yet (common on a fresh repo), fall back to local coverage: run `scafctl run action test-cover` and inspect the per-package/per-file coverage it records
    - Present a **sorted table** of files with missed lines > 0: file path, missed lines, patch %
    - Flag any files with **0% patch coverage** -- these are the highest priority
    - Note the overall **patch coverage %** and whether it meets the **70% target**; if below, list the files where adding tests has the most impact (most missed lines)
